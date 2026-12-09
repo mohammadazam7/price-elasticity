@@ -1,0 +1,80 @@
+"""Weekly store sales where the true price elasticity is known.
+
+Real retail data never tells you the right answer, so a method that looks plausible
+can be badly wrong without anyone noticing. Here sales are generated from a constant
+elasticity demand curve, so every estimate can be checked against the number that
+produced the data:
+
+    log(units) = a_product + a_store + season_week + elasticity * log(price)
+                 + log(promo_lift) * on_promotion + noise
+
+Two features of real promotions are built in on purpose. A promotion week usually
+comes with a display or a flyer, which sells more on its own (``promo_lift``), and
+retailers run more promotions in busy weeks (``busy_promo_bias``). Both push a naive
+fit of units on price towards a larger elasticity than the true one, which is the
+trap this project measures. All of it is synthetic and labelled as such.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class Sales:
+    product: np.ndarray  # int, per row
+    store: np.ndarray  # int
+    week: np.ndarray  # int
+    price: np.ndarray  # float
+    promotion: np.ndarray  # bool
+    units: np.ndarray  # float, can be fractional: an expected demand with noise
+    true_elasticity: np.ndarray  # one per product
+    true_promo_lift: float
+    season: np.ndarray  # log demand shift per week
+
+
+def generate(
+    *,
+    products: int = 20,
+    stores: int = 30,
+    weeks: int = 104,
+    promo_share: float = 0.15,
+    promo_lift: float = 1.4,
+    busy_promo_bias: float = 2.0,
+    noise: float = 0.25,
+    seed: int = 0,
+) -> Sales:
+    """One row per product, store and week."""
+    if min(products, stores, weeks) < 1:
+        raise ValueError("need at least one product, store and week")
+    if not 0 < promo_share < 1:
+        raise ValueError("promo_share must be between 0 and 1")
+    if promo_lift <= 0:
+        raise ValueError("promo_lift must be positive")
+    rng = np.random.default_rng(seed)
+    elasticity = rng.uniform(-3.0, -0.8, products)
+    base_price = rng.uniform(2.0, 12.0, products)
+    product_level = rng.normal(3.0, 0.5, products)
+    store_level = rng.normal(0.0, 0.3, stores)
+    t = np.arange(weeks)
+    season = 0.25 * np.sin(2 * np.pi * t / 52) + np.where(t % 52 >= 47, 0.5, 0.0)
+
+    grid = np.meshgrid(np.arange(products), np.arange(stores), t, indexing="ij")
+    p, s, w = (axis.ravel() for axis in grid)
+    # Promotions are likelier in busy weeks: odds scale with exp(bias * season).
+    odds = promo_share / (1 - promo_share) * np.exp(busy_promo_bias * season[w])
+    promotion = rng.random(p.size) < odds / (1 + odds)
+    discount = np.where(promotion, rng.uniform(0.15, 0.35, p.size), 0.0)
+    shelf_noise = rng.uniform(0.95, 1.05, p.size)  # small everyday price differences
+    price = base_price[p] * (1 - discount) * shelf_noise
+    log_units = (
+        product_level[p]
+        + store_level[s]
+        + season[w]
+        + elasticity[p] * np.log(price / base_price[p])
+        + np.log(promo_lift) * promotion
+        + rng.normal(0, noise, p.size)
+    )
+    return Sales(p, s, w, price, promotion, np.exp(log_units), elasticity, promo_lift, season)
