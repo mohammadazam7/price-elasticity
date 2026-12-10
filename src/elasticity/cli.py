@@ -45,6 +45,25 @@ def table(fits: Sequence[ProductFit]) -> str:
     return "\n".join(lines)
 
 
+def coverage(
+    seeds: int, noise_ar: float, products: int, stores: int, weeks: int
+) -> list[tuple[str, int, int]]:
+    """How often the controlled model's 95% interval covers the true elasticity, over
+    ``seeds`` generated datasets, with HC1 and with store-clustered errors."""
+    rows = []
+    for name, cluster in (("HC1", False), ("clustered by store", True)):
+        hits = total = 0
+        for seed in range(seeds):
+            sales = generate(
+                products=products, stores=stores, weeks=weeks, noise_ar=noise_ar, seed=seed
+            )
+            fits = fit_all(sales, cluster=cluster)
+            hits += sum(f.controlled.covers(f.true_elasticity) for f in fits)
+            total += len(fits)
+        rows.append((name, hits, total))
+    return rows
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="elasticity", description=__doc__)
     parser.add_argument("--products", type=int, default=20)
@@ -52,10 +71,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--weeks", type=int, default=104)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--table", action="store_true", help="also print every product")
+    parser.add_argument(
+        "--noise-ar", type=float, default=0.0, help="AR(1) coefficient of the weekly noise"
+    )
+    parser.add_argument(
+        "--coverage",
+        type=int,
+        metavar="SEEDS",
+        help="instead, report interval coverage over this many generated datasets",
+    )
     args = parser.parse_args(argv)
+    if args.coverage is not None:
+        try:
+            rows = coverage(args.coverage, args.noise_ar, args.products, args.stores, args.weeks)
+        except ValueError as error:
+            print(f"elasticity: {error}")
+            return 2
+        print(f"95% interval coverage of the controlled model, noise AR {args.noise_ar:g}:")
+        for name, hits, total in rows:
+            print(f"  {name:<20}{hits:>5} of {total} ({hits / total:.1%})")
+        return 0
     try:
         sales = generate(
-            products=args.products, stores=args.stores, weeks=args.weeks, seed=args.seed
+            products=args.products,
+            stores=args.stores,
+            weeks=args.weeks,
+            noise_ar=args.noise_ar,
+            seed=args.seed,
         )
         fits = fit_all(sales)
         print(summary(sales, fits))
