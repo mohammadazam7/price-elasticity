@@ -43,16 +43,28 @@ class ProductFit:
     promo_lift: Estimate  # multiplicative, from the controlled model
 
 
-def ols(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Coefficients and HC1 robust standard errors."""
+def ols(
+    x: np.ndarray, y: np.ndarray, clusters: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Coefficients and robust standard errors: HC1, or cluster-robust (CR1) when
+    ``clusters`` gives each row's group, so rows in one group may be correlated."""
     n, k = x.shape
     if n <= k:
         raise ValueError(f"{n} rows cannot fit {k} coefficients")
     coef, *_ = np.linalg.lstsq(x, y, rcond=None)
     resid = y - x @ coef
     bread = np.linalg.pinv(x.T @ x)
-    meat = (x * resid[:, None] ** 2).T @ x
-    cov = bread @ meat @ bread * n / (n - k)
+    if clusters is None:
+        meat = (x * resid[:, None] ** 2).T @ x
+        cov = bread @ meat @ bread * n / (n - k)
+    else:
+        groups, index = np.unique(clusters, return_inverse=True)
+        g = groups.size
+        if g < 2:
+            raise ValueError("cluster-robust errors need at least two clusters")
+        scores = np.zeros((g, k))
+        np.add.at(scores, index, x * resid[:, None])
+        cov = bread @ (scores.T @ scores) @ bread * (g / (g - 1)) * ((n - 1) / (n - k))
     return coef, np.sqrt(np.diag(cov))
 
 
@@ -63,20 +75,23 @@ def _dummies(codes: np.ndarray) -> np.ndarray:
     return out
 
 
-def fit_product(sales: Sales, product: int) -> ProductFit:
+def fit_product(sales: Sales, product: int, cluster: bool = False) -> ProductFit:
+    """Both fits for one product. With ``cluster``, standard errors are clustered by
+    store, which allows any correlation between one store's weeks."""
     rows = sales.product == product
+    groups = sales.store[rows] if cluster else None
     y = np.log(sales.units[rows])
     log_price = np.log(sales.price[rows])
     ones = np.ones(rows.sum())
 
-    coef, se = ols(np.column_stack([ones, log_price]), y)
+    coef, se = ols(np.column_stack([ones, log_price]), y, groups)
     naive = Estimate(coef[1], coef[1] - Z95 * se[1], coef[1] + Z95 * se[1])
 
     promo = sales.promotion[rows].astype(float)
     x = np.column_stack(
         [ones, log_price, promo, _dummies(sales.store[rows]), _dummies(sales.week[rows])]
     )
-    coef, se = ols(x, y)
+    coef, se = ols(x, y, groups)
     controlled = Estimate(coef[1], coef[1] - Z95 * se[1], coef[1] + Z95 * se[1])
     lift = Estimate(
         float(np.exp(coef[2])),
@@ -86,8 +101,8 @@ def fit_product(sales: Sales, product: int) -> ProductFit:
     return ProductFit(product, float(sales.true_elasticity[product]), naive, controlled, lift)
 
 
-def fit_all(sales: Sales) -> list[ProductFit]:
-    return [fit_product(sales, p) for p in range(sales.true_elasticity.size)]
+def fit_all(sales: Sales, cluster: bool = False) -> list[ProductFit]:
+    return [fit_product(sales, p, cluster) for p in range(sales.true_elasticity.size)]
 
 
 def naive_promo_lift(sales: Sales, product: int) -> float:

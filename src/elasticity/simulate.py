@@ -44,15 +44,23 @@ def generate(
     promo_lift: float = 1.4,
     busy_promo_bias: float = 2.0,
     noise: float = 0.25,
+    noise_ar: float = 0.0,
     seed: int = 0,
 ) -> Sales:
-    """One row per product, store and week."""
+    """One row per product, store and week.
+
+    ``noise_ar`` makes the noise of each product in each store follow an AR(1) process
+    over weeks with that coefficient, as real weekly sales do (a good week tends to
+    follow a good week). The noise keeps the same overall spread.
+    """
     if min(products, stores, weeks) < 1:
         raise ValueError("need at least one product, store and week")
     if not 0 < promo_share < 1:
         raise ValueError("promo_share must be between 0 and 1")
     if promo_lift <= 0:
         raise ValueError("promo_lift must be positive")
+    if not -1 < noise_ar < 1:
+        raise ValueError("noise_ar must be between -1 and 1")
     rng = np.random.default_rng(seed)
     elasticity = rng.uniform(-3.0, -0.8, products)
     base_price = rng.uniform(2.0, 12.0, products)
@@ -75,6 +83,19 @@ def generate(
         + season[w]
         + elasticity[p] * np.log(price / base_price[p])
         + np.log(promo_lift) * promotion
-        + rng.normal(0, noise, p.size)
+        + _weekly_noise(rng, noise, noise_ar, products * stores, weeks)
     )
     return Sales(p, s, w, price, promotion, np.exp(log_units), elasticity, promo_lift, season)
+
+
+def _weekly_noise(
+    rng: np.random.Generator, sd: float, ar: float, series: int, weeks: int
+) -> np.ndarray:
+    """``series`` AR(1) series of ``weeks`` values with stationary spread ``sd``, laid out
+    in the same product, store, week order as the rows."""
+    shocks = rng.normal(0, sd * np.sqrt(1 - ar**2), (series, weeks))
+    out = np.empty((series, weeks))
+    out[:, 0] = rng.normal(0, sd, series)
+    for t in range(1, weeks):
+        out[:, t] = ar * out[:, t - 1] + shocks[:, t]
+    return out.ravel()

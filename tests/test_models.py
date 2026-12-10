@@ -45,3 +45,23 @@ def test_generate_and_the_command_refuse_bad_settings(capsys: pytest.CaptureFixt
     assert main(["--products", "3", "--stores", "10", "--weeks", "60", "--table"]) == 0
     out = capsys.readouterr().out
     assert "3 products." in out and out.strip().splitlines()[-1].split()[0] == "2"
+
+
+def test_clustered_errors_widen_when_a_shared_shock_hits_each_cluster() -> None:
+    rng = np.random.default_rng(3)
+    groups = np.repeat(np.arange(40), 50)
+    x = rng.normal(size=40)[groups] + rng.normal(scale=0.2, size=groups.size)
+    y = 2.0 * x + rng.normal(size=40)[groups] + rng.normal(scale=0.2, size=groups.size)
+    design = np.column_stack([np.ones_like(x), x])
+    _, plain = ols(design, y)
+    _, clustered = ols(design, y, groups)
+    assert clustered[1] > 3 * plain[1]
+    with pytest.raises(ValueError, match="two clusters"):
+        ols(design, y, np.zeros_like(groups))
+
+
+def test_autocorrelated_noise_keeps_its_spread_and_is_refused_out_of_range() -> None:
+    sales = generate(products=2, stores=10, weeks=104, noise_ar=0.8, seed=4)
+    assert fit_all(sales, cluster=True)[0].controlled.covers(float(sales.true_elasticity[0]))
+    with pytest.raises(ValueError, match="noise_ar"):
+        generate(noise_ar=1.0)
