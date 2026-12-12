@@ -51,6 +51,29 @@ same structure but never tells you the right answer, which is why this starts he
 
 Run time is under a second on one CPU.
 
+## Are the intervals honest?
+
+One dataset says little about a 95% interval: 17 of 20 above could be bad luck or a
+real problem. `elasticity --coverage 20` fits the controlled model on 20 generated
+datasets (400 product fits) and counts how often the interval covers the truth, with
+HC1 errors and with errors clustered by store. `--noise-ar 0.7` makes each store's
+weekly noise persist from week to week, as real sales do.
+
+| Weekly noise | HC1 | Clustered by store |
+|---|---|---|
+| Independent | 95.8% | 92.8% |
+| AR(1), 0.7 | 95.2% | 95.5% |
+
+- **The 17 of 20 above was bad luck.** Over 400 fits the HC1 intervals cover the truth
+  95.8% of the time.
+- **Persistent noise did not break HC1 here,** and clustering added nothing. The reason
+  is in the data: promotions are drawn independently each week, so the price changes
+  that identify the elasticity do not persist, and with store and week fixed effects
+  the persistent part of the noise has little to correlate with. Clustering protects
+  against prices and noise that both persist; this generator does not have that yet.
+- **Clustering costs a little with 30 stores,** 92.8% where nothing needed fixing,
+  because 30 clusters is a small number to estimate a covariance from.
+
 ## Run it
 
 ```bash
@@ -65,7 +88,7 @@ pytest
   so this shows the size of the naive error, not that the controlled model is right
   for real data. Real demand has substitution between products, stock-outs and
   pantry loading, none of which is simulated yet.
-- Errors are treated as independent across weeks; sales of one product in one store
-  are correlated over time, so real intervals would need clustering.
+- Clustered errors are available (`fit_all(sales, cluster=True)`) but only tested
+  against persistent noise, not against persistent prices; see the coverage section.
 - Price variation outside promotions is small (plus or minus 5%), as it often is in
   real stores, which is what makes the naive model lean on promotions.
