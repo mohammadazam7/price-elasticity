@@ -33,6 +33,7 @@ class Sales:
     true_elasticity: np.ndarray  # one per product
     true_promo_lift: float
     season: np.ndarray  # log demand shift per week
+    true_cross_elasticity: float = 0.0  # within each substitute pair
 
 
 def generate(
@@ -45,6 +46,8 @@ def generate(
     busy_promo_bias: float = 2.0,
     noise: float = 0.25,
     noise_ar: float = 0.0,
+    cross_elasticity: float = 0.0,
+    joint_promo: float = 0.0,
     seed: int = 0,
 ) -> Sales:
     """One row per product, store and week.
@@ -52,6 +55,11 @@ def generate(
     ``noise_ar`` makes the noise of each product in each store follow an AR(1) process
     over weeks with that coefficient, as real weekly sales do (a good week tends to
     follow a good week). The noise keeps the same overall spread.
+
+    ``cross_elasticity`` above zero pairs products as substitutes (0 with 1, 2 with 3,
+    and so on): each one's demand rises by that elasticity when its partner's price goes
+    up. ``joint_promo`` is the chance that a promotion on one product of a pair also
+    puts its partner on promotion that week, as category-wide promotions do.
     """
     if min(products, stores, weeks) < 1:
         raise ValueError("need at least one product, store and week")
@@ -61,6 +69,12 @@ def generate(
         raise ValueError("promo_lift must be positive")
     if not -1 < noise_ar < 1:
         raise ValueError("noise_ar must be between -1 and 1")
+    if cross_elasticity < 0:
+        raise ValueError("cross_elasticity must be zero or positive (substitutes)")
+    if cross_elasticity > 0 and products % 2:
+        raise ValueError("substitute pairs need an even number of products")
+    if not 0 <= joint_promo <= 1:
+        raise ValueError("joint_promo must be between 0 and 1")
     rng = np.random.default_rng(seed)
     elasticity = rng.uniform(-3.0, -0.8, products)
     base_price = rng.uniform(2.0, 12.0, products)
@@ -74,6 +88,11 @@ def generate(
     # Promotions are likelier in busy weeks: odds scale with exp(bias * season).
     odds = promo_share / (1 - promo_share) * np.exp(busy_promo_bias * season[w])
     promotion = rng.random(p.size) < odds / (1 + odds)
+    partner = (p ^ 1) * stores * weeks + s * weeks + w if cross_elasticity > 0 else None
+    if partner is not None and joint_promo > 0:
+        lead = p % 2 == 0
+        joined = lead & promotion & (rng.random(p.size) < joint_promo)
+        promotion[partner[joined]] = True
     discount = np.where(promotion, rng.uniform(0.15, 0.35, p.size), 0.0)
     shelf_noise = rng.uniform(0.95, 1.05, p.size)  # small everyday price differences
     price = base_price[p] * (1 - discount) * shelf_noise
@@ -83,9 +102,25 @@ def generate(
         + season[w]
         + elasticity[p] * np.log(price / base_price[p])
         + np.log(promo_lift) * promotion
+        + (
+            cross_elasticity * np.log(price[partner] / base_price[p ^ 1])
+            if partner is not None
+            else 0.0
+        )
         + _weekly_noise(rng, noise, noise_ar, products * stores, weeks)
     )
-    return Sales(p, s, w, price, promotion, np.exp(log_units), elasticity, promo_lift, season)
+    return Sales(
+        p,
+        s,
+        w,
+        price,
+        promotion,
+        np.exp(log_units),
+        elasticity,
+        promo_lift,
+        season,
+        cross_elasticity,
+    )
 
 
 def _weekly_noise(

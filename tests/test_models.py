@@ -79,3 +79,20 @@ def test_the_coverage_study_reports_both_kinds_of_error(
     assert main(args) == 0
     assert capsys.readouterr().out.startswith("95% interval coverage")
     assert main(["--coverage", "1", "--noise-ar", "2"]) == 2
+
+
+def test_substitute_pairs_share_promotions_and_bad_settings_are_refused() -> None:
+    plain = generate(products=4, stores=10, weeks=52, seed=6)
+    paired = generate(
+        products=4, stores=10, weeks=52, cross_elasticity=0.6, joint_promo=1.0, seed=6
+    )
+    assert paired.true_cross_elasticity == 0.6 and plain.true_cross_elasticity == 0.0
+    lead = (paired.product == 0) & paired.promotion
+    partner_rows = (paired.product == 1) & np.isin(
+        paired.store * 1000 + paired.week, (paired.store * 1000 + paired.week)[lead]
+    )
+    assert paired.promotion[partner_rows].all()  # joint_promo=1: every lead promotion is shared
+    with pytest.raises(ValueError, match="even number"):
+        generate(products=3, cross_elasticity=0.5)
+    with pytest.raises(ValueError, match="substitutes"):
+        generate(cross_elasticity=-0.1)
