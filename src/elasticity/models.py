@@ -114,3 +114,47 @@ def naive_promo_lift(sales: Sales, product: int) -> float:
     if promo.all() or not promo.any():
         raise ValueError("need both promotion and regular weeks")
     return float(units[promo].mean() / units[~promo].mean())
+
+
+@dataclass(frozen=True)
+class PartnerFit:
+    own: Estimate
+    cross: Estimate
+    promo_lift: Estimate
+
+
+def fit_with_partner(sales: Sales, product: int) -> PartnerFit:
+    """The controlled model with the substitute partner's log price added.
+
+    Returns the own-price elasticity, the cross-price elasticity and the promotion lift.
+    When the partner tends to be on promotion in the same weeks, leaving its price out
+    mostly hurts the promotion lift: the sales a shared promotion loses to the partner
+    are credited to the promotion flag, so the display looks weaker than it is.
+    """
+    if sales.true_cross_elasticity <= 0:
+        raise ValueError("these sales have no substitute pairs")
+    rows = sales.product == product
+    partner = sales.product == (product ^ 1)
+    y = np.log(sales.units[rows])
+    own = np.log(sales.price[rows])
+    other = np.log(sales.price[partner])  # same store and week order as the own rows
+    x = np.column_stack(
+        [
+            np.ones(rows.sum()),
+            own,
+            other,
+            sales.promotion[rows].astype(float),
+            _dummies(sales.store[rows]),
+            _dummies(sales.week[rows]),
+        ]
+    )
+    coef, se = ols(x, y)
+    return PartnerFit(
+        Estimate(coef[1], coef[1] - Z95 * se[1], coef[1] + Z95 * se[1]),
+        Estimate(coef[2], coef[2] - Z95 * se[2], coef[2] + Z95 * se[2]),
+        Estimate(
+            float(np.exp(coef[3])),
+            float(np.exp(coef[3] - Z95 * se[3])),
+            float(np.exp(coef[3] + Z95 * se[3])),
+        ),
+    )

@@ -74,6 +74,26 @@ weekly noise persist from week to week, as real sales do.
 - **Clustering costs a little with 30 stores,** 92.8% where nothing needed fixing,
   because 30 clusters is a small number to estimate a covariance from.
 
+## Substitutes and shared promotions
+
+Products are rarely alone on the shelf. With `generate(cross_elasticity=0.6)` products
+come in substitute pairs, each selling more when its partner's price goes up, and
+`joint_promo=0.8` puts the partner on promotion too in 80% of promotion weeks, as a
+category promotion would. Same 20 products, 30 stores and 104 weeks, seed 0:
+
+| Model | Own elasticity, mean error | Promotion lift (true 1.40x) | Lift interval covers the truth |
+|---|---|---|---|
+| Controlled, own price only | -0.01 | 1.27x | 1 of 20 |
+| Controlled plus partner's price (`fit_with_partner`) | 0.00 | 1.40x | 19 of 20 |
+
+The own-price elasticity survives leaving the partner out; the promotion lift does
+not. A shared promotion loses sales to the partner's discount, and the model without
+the partner's price credits that loss to the promotion flag, so the display looks 10%
+weaker than it is and the intervals miss the truth for 19 of 20 products. With the
+partner's price in, the cross elasticity comes out at 0.60 on average (true 0.60) and
+the lift is right again. With independent promotions (`joint_promo=0`) both models
+agree.
+
 ## Run it
 
 ```bash

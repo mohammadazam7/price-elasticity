@@ -96,3 +96,17 @@ def test_substitute_pairs_share_promotions_and_bad_settings_are_refused() -> Non
         generate(products=3, cross_elasticity=0.5)
     with pytest.raises(ValueError, match="substitutes"):
         generate(cross_elasticity=-0.1)
+
+
+def test_the_partner_price_restores_the_promotion_lift_under_shared_promotions() -> None:
+    from elasticity.models import fit_with_partner
+
+    sales = generate(products=4, stores=20, weeks=104, cross_elasticity=0.6, joint_promo=0.8)
+    own_only = fit_all(sales)
+    for p in range(4):
+        fit = fit_with_partner(sales, p)
+        assert fit.cross.value == pytest.approx(0.6, abs=0.2)
+        assert abs(fit.own.value - sales.true_elasticity[p]) < 0.35
+        assert abs(fit.promo_lift.value - 1.4) < abs(own_only[p].promo_lift.value - 1.4)
+    with pytest.raises(ValueError, match="no substitute pairs"):
+        fit_with_partner(generate(products=2, stores=5, weeks=20), 0)
