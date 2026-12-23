@@ -75,6 +75,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--noise-ar", type=float, default=0.0, help="AR(1) coefficient of the weekly noise"
     )
     parser.add_argument(
+        "--cluster",
+        action="store_true",
+        help="give the controlled model's intervals with errors clustered by store",
+    )
+    parser.add_argument(
         "--coverage",
         type=int,
         metavar="SEEDS",
@@ -82,6 +87,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if args.coverage is not None:
+        if args.cluster:
+            print("elasticity: --coverage already reports both HC1 and clustered errors")
+            return 2
         try:
             rows = coverage(args.coverage, args.noise_ar, args.products, args.stores, args.weeks)
         except ValueError as error:
@@ -99,8 +107,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             noise_ar=args.noise_ar,
             seed=args.seed,
         )
-        fits = fit_all(sales)
+        fits = fit_all(sales, cluster=args.cluster)
         print(summary(sales, fits))
+        if args.cluster:
+            print(f"Intervals use errors clustered by store ({args.stores} clusters).")
     except ValueError as error:
         print(f"elasticity: {error}")
         return 2
