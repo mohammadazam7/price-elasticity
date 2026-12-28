@@ -64,6 +64,25 @@ def coverage(
     return rows
 
 
+def _too_small(stores: int, weeks: int) -> str | None:
+    """Why a panel this size cannot be fitted, in terms of the options, or None.
+
+    The controlled model has an intercept, price, promotion and one effect for every
+    store and every week but the first, so it needs more store-weeks per product than
+    stores + weeks + 1 coefficients.
+    """
+    if stores < 1 or weeks < 1:
+        return None  # generate() reports this case itself
+    coefficients = stores + weeks + 1
+    if stores * weeks > coefficients:
+        return None
+    return (
+        f"{stores} stores x {weeks} weeks give {stores * weeks} rows per product, but the "
+        f"controlled model has {coefficients} coefficients; use at least 2 stores and enough "
+        "weeks that stores x weeks is larger (2 stores need 4 weeks)"
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="elasticity", description=__doc__)
     parser.add_argument("--products", type=int, default=20)
@@ -86,6 +105,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="instead, report interval coverage over this many generated datasets",
     )
     args = parser.parse_args(argv)
+    too_small = _too_small(args.stores, args.weeks)
+    if too_small:
+        print(f"elasticity: {too_small}")
+        return 2
     if args.coverage is not None:
         if args.cluster:
             print("elasticity: --coverage already reports both HC1 and clustered errors")

@@ -25,3 +25,16 @@ def test_cluster_flag_changes_the_intervals_not_the_estimates(
 def test_cluster_with_coverage_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([*SMALL, "--coverage", "2", "--cluster"]) == 2
     assert "both HC1 and clustered" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("stores", "weeks"), [(1, 104), (30, 1), (2, 3)])
+def test_too_small_a_panel_names_the_options(
+    stores: int, weeks: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--products", "2", "--stores", str(stores), "--weeks", str(weeks)]) == 2
+    out = capsys.readouterr().out
+    assert f"{stores} stores x {weeks} weeks" in out and "at least 2 stores" in out
+
+
+def test_the_smallest_panel_that_fits(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--products", "2", "--stores", "2", "--weeks", "4"]) == 0
